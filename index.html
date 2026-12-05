@@ -2789,7 +2789,7 @@ function modalForm(r){
     <div class="field">
       <label for="f_ocrImage">เลือกรูปเอกสาร OPD / HOSxP / Epidem-Report</label>
       <input type="file" id="f_ocrImage" accept="image/jpeg,image/png,image/webp">
-      <small style="display:block;margin-top:6px;color:var(--ink-soft)">รองรับ JPG, PNG, WebP ขนาดไม่เกิน 5 MB หลังปรับภาพ ระบบจะอ่านเฉพาะ 13 ช่องและเติมลงแบบฟอร์มเพื่อให้ตรวจทานก่อนบันทึก</small>
+      <small style="display:block;margin-top:6px;color:var(--ink-soft)">รองรับ JPG, PNG, WebP ขนาดไม่เกิน 5 MB หลังปรับภาพ ระบบจะเติมข้อมูลผู้ป่วยลงแบบฟอร์ม และสรุปอาการ ระยะเวลาป่วย ผล LAB ลงช่อง “ผลสอบสวน” เพื่อให้ตรวจทานก่อนบันทึก</small>
     </div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
       <button type="button" class="btn primary" id="btnRunOCR">✨ อ่านข้อมูลจากภาพ</button>
@@ -3111,6 +3111,92 @@ function applyOCRToPatientForm(data){
   const treatment=ocrDateToInputValue(data.treatment_date);
   if(onset)document.getElementById('f_illDate').value=onset;
   if(treatment)document.getElementById('f_treatDate').value=treatment;
+
+  /* รายละเอียดอื่นที่ AI อ่านได้จากภาพ (อาการ ระยะเวลาป่วย สัญญาณชีพ ผล LAB ฯลฯ) → ช่อง "ผลสอบสวน" */
+  const flat=v=>{
+    if(v==null) return '';
+    if(Array.isArray(v)) return v.map(flat).filter(Boolean).join(', ');
+    if(typeof v==='object') return Object.entries(v).map(([k,x])=>{const t=flat(x);return t?k+' '+t:'';}).filter(Boolean).join(', ');
+    return String(v).trim();
+  };
+  const detailLines=[
+    ['อาการ',data.symptoms],
+    ['วันเริ่มป่วย/ระยะเวลา',data.illness_duration],
+    ['สัญญาณชีพ',data.vital_signs],
+    ['ผล LAB',data.lab_results],
+    ['อื่นๆ',data.other_details]
+  ].map(([k,v])=>[k,flat(v)]).filter(([k,v])=>v).map(([k,v])=>k+': '+v);
+  if(detailLines.length){
+    const findings=document.getElementById('f_rep_findings');
+    if(findings){
+      const add=detailLines.join('\n');
+      if(!findings.value.includes(add)) findings.value=(findings.value.trim()?findings.value.trim()+'\n\n':'')+add;   /* ต่อท้าย ไม่ทับข้อความเดิม */
+    }
+    const repToggle=document.getElementById('f_rep_enabled');
+    if(repToggle && !repToggle.checked){ repToggle.checked=true; repToggle.dispatchEvent(new Event('change',{bubbles:true})); }   /* เปิดส่วนแบบฟอร์ม สสจ. ให้เห็นช่องผลสอบสวน */
+  }
+  return detailLines.length;
+}
+
+/* ===== ข้อความแจ้ง อสม.: อิโมจิและมาตรการเปลี่ยนตามโรค ===== */
+const AOR_PROFILES={
+  dengue:{emoji:'🦟🤒',measures:['สำรวจและกำจัดแหล่งเพาะพันธุ์ยุงลายในบ้านและรอบบ้านผู้ป่วย รัศมี 100 เมตร','เฝ้าระวังผู้มีไข้ในครัวเรือนใกล้เคียง หากไข้สูงเกิน 2 วันให้รีบพบแพทย์','แนะนำให้นอนกางมุ้งหรือทายากันยุง','ประสานเจ้าหน้าที่เพื่อควบคุมโรค (พ่นสารเคมีกำจัดยุงตัวเต็มวัย)']},
+  chikv:{emoji:'🦟🤒',measures:['สำรวจและกำจัดแหล่งเพาะพันธุ์ยุงลายในบ้านและรอบบ้านผู้ป่วย รัศมี 100 เมตร','เฝ้าระวังผู้มีไข้ ผื่น ปวดข้อในครัวเรือนใกล้เคียง','แนะนำให้นอนกางมุ้งหรือทายากันยุง','ประสานเจ้าหน้าที่เพื่อควบคุมโรค (พ่นสารเคมีกำจัดยุงตัวเต็มวัย)']},
+  scrub:{emoji:'🐛🤒',measures:['เฝ้าระวังผู้มีไข้ ผื่น หรือแผลคล้ายรอยบุหรี่จี้ในครัวเรือนใกล้เคียง','แนะนำสวมเสื้อผ้ามิดชิดเมื่อเข้าป่า ทุ่งนา หรือสวน และไม่นั่งนอนบนพื้นหญ้า','กำจัดวัชพืชและพงหญ้ารอบบ้าน','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  murine:{emoji:'🐀🤒',measures:['กำจัดหนูและหมัดหนูในบ้านและรอบบ้าน','เก็บอาหารและขยะให้มิดชิด ไม่ให้เป็นแหล่งอาศัยของหนู','เฝ้าระวังผู้มีไข้ในครัวเรือนใกล้เคียง','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  leishmania:{emoji:'🪰🤒',measures:['เฝ้าระวังผู้มีไข้เรื้อรัง แผลเรื้อรัง หรือม้ามโตในครัวเรือนใกล้เคียง','แนะนำให้นอนกางมุ้งและใช้ยากันแมลง','ประสานเจ้าหน้าที่ทันทีเพื่อสอบสวนและควบคุมโรค']},
+  covid:{emoji:'😷🤒',measures:['เฝ้าระวังผู้มีไข้ ไอ เจ็บคอ ในครัวเรือนใกล้เคียง','แนะนำผู้ป่วยแยกตัว สวมหน้ากาก และล้างมือบ่อยๆ','หลีกเลี่ยงการรวมกลุ่มในช่วงที่มีผู้ป่วย','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  flu:{emoji:'🤧🤒',measures:['เฝ้าระวังผู้มีไข้ ไอ เจ็บคอ ในครัวเรือนใกล้เคียง โดยเฉพาะเด็กเล็ก ผู้สูงอายุ และผู้มีโรคประจำตัว','แนะนำผู้ป่วยสวมหน้ากาก ล้างมือบ่อยๆ และหยุดพักจนกว่าจะหาย','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  pneumonia:{emoji:'🫁🤒',measures:['เฝ้าระวังผู้มีไข้ ไอ หอบ หายใจเร็ว โดยเฉพาะเด็กเล็กและผู้สูงอายุ','หากหอบ ซึม หรือกินไม่ได้ ให้รีบนำส่งโรงพยาบาล','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  rsv:{emoji:'🤧👶',measures:['เฝ้าระวังเด็กเล็กที่มีไข้ น้ำมูก ไอ หายใจเร็วหรือหอบ','แนะนำให้ล้างมือ ไม่ใช้ของใช้ร่วมกัน และแยกผู้ป่วยจากเด็กเล็กคนอื่น','หากหอบ ซึม หรือกินไม่ได้ ให้รีบนำส่งโรงพยาบาล','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  diarrhea:{emoji:'🤢💧',measures:['เฝ้าระวังผู้มีอาการถ่ายเหลว คลื่นไส้ อาเจียน ในครัวเรือนใกล้เคียงและผู้ร่วมรับประทานอาหารเดียวกัน','แนะนำกินอาหารปรุงสุกใหม่ ใช้ช้อนกลาง ล้างมือก่อนกินและหลังเข้าส้วม','ผู้ป่วยให้จิบน้ำเกลือแร่ (ORS) บ่อยๆ หากอาการรุนแรงให้รีบพบแพทย์','ประสานเจ้าหน้าที่เพื่อตรวจสอบแหล่งอาหารและน้ำดื่ม']},
+  rabies:{emoji:'🐕⚠️',measures:['ผู้ถูกกัด/ข่วน/สัมผัสน้ำลายสัตว์ ให้ล้างแผลด้วยน้ำและสบู่ทันที แล้วรีบพบแพทย์เพื่อรับวัคซีน','ห้ามฆ่าสัตว์ ให้กักสัตว์ไว้สังเกตอาการ 10 วัน','แจ้งผู้ที่สัมผัสสัตว์ตัวเดียวกันให้มารับการประเมิน','ประสานเจ้าหน้าที่และปศุสัตว์อำเภอทันที']},
+  lepto:{emoji:'🐀🌾',measures:['เฝ้าระวังผู้มีไข้ ปวดน่อง ตาแดง หลังลุยน้ำหรือโคลน','แนะนำให้สวมรองเท้าบูทและถุงมือเมื่อลุยน้ำหรือทำนา','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  chickenpox:{emoji:'🔴🤒',measures:['เฝ้าระวังผู้มีไข้และตุ่มน้ำใส โดยเฉพาะเด็กที่ยังไม่เคยป่วยหรือไม่ได้รับวัคซีน','แนะนำให้ผู้ป่วยหยุดเรียน แยกจากผู้อื่นจนกว่าตุ่มแห้งตกสะเก็ด','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  hfmd:{emoji:'🖐️🦶👄🤒',measures:['เฝ้าระวังเด็กเล็กในครัวเรือนใกล้เคียง หากมีไข้ แผลในปาก หรือตุ่มน้ำที่มือ เท้า ให้แจ้งเจ้าหน้าที่ทันที','แนะนำให้ผู้ป่วยหยุดเรียนและแยกจากเด็กอื่นจนกว่าอาการหาย (ประมาณ 7 วัน)','รณรงค์ล้างมือด้วยสบู่ และทำความสะอาดของเล่น ภาชนะ พื้นผิวที่สัมผัสบ่อย','หากเด็กไข้สูงเกิน 2 วัน ซึม อาเจียนมาก หรือหอบ ให้รีบนำส่งโรงพยาบาล','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']},
+  conjunctivitis:{emoji:'👁️🤒',measures:['เฝ้าระวังผู้มีตาแดง ขี้ตามาก ในครัวเรือนและสถานที่ที่คนรวมกลุ่มกัน','แนะนำไม่ขยี้ตา ล้างมือบ่อยๆ และไม่ใช้ผ้าเช็ดหน้าหรือผ้าเช็ดตัวร่วมกัน','แนะนำให้ผู้ป่วยหยุดเรียน/หยุดงานจนกว่าอาการหาย','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค'],event:false},
+  drowning:{emoji:'🌊⚠️',event:true,measures:['สำรวจแหล่งน้ำเสี่ยงใกล้บ้านและชุมชน (บ่อ สระ คลอง) แล้วจัดทำรั้วกั้นหรือป้ายเตือน','เฝ้าระวังเด็กเล็กไม่ให้อยู่ใกล้แหล่งน้ำตามลำพัง','แนะนำวิธีช่วยเหลือผู้จมน้ำที่ถูกต้อง (ตะโกน โยน ยื่น ไม่โดดลงไปช่วย)','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการป้องกัน']},
+  rti:{emoji:'🚑⚠️',event:true,measures:['สำรวจจุดเสี่ยงอุบัติเหตุบนถนนในหมู่บ้าน และแจ้งเจ้าหน้าที่/อบต.เพื่อแก้ไข','รณรงค์สวมหมวกนิรภัย คาดเข็มขัดนิรภัย และไม่ขับขี่หลังดื่มสุรา','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการป้องกัน']}
+};
+const AOR_DEFAULT_PROFILE={emoji:'🏥🤒',measures:['เฝ้าระวังผู้มีอาการคล้ายกันในครัวเรือนและชุมชนใกล้เคียง','แนะนำให้ล้างมือบ่อยๆ และแยกของใช้ส่วนตัวของผู้ป่วย','หากอาการรุนแรงให้รีบนำส่งโรงพยาบาล','ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค']};
+function aorProfileFor(diagnosisId,diagnosisName){
+  if(AOR_PROFILES[diagnosisId]) return AOR_PROFILES[diagnosisId];
+  const n=String(diagnosisName||'');   /* โรคที่เพิ่มเอง/เลือก "อื่นๆ" → เดาจากชื่อ */
+  if(/มือ\s*เท้า\s*ปาก|hfmd/i.test(n)) return AOR_PROFILES.hfmd;
+  if(/ไข้เลือดออก|dengue/i.test(n)) return AOR_PROFILES.dengue;
+  if(/ชิคุนกุนยา|ปวดข้อยุงลาย|chik/i.test(n)) return AOR_PROFILES.chikv;
+  if(/หวัดใหญ่|influenza/i.test(n)) return AOR_PROFILES.flu;
+  if(/โควิด|covid/i.test(n)) return AOR_PROFILES.covid;
+  if(/สุกใส|chickenpox/i.test(n)) return AOR_PROFILES.chickenpox;
+  if(/อุจจาระร่วง|อาหารเป็นพิษ/.test(n)) return AOR_PROFILES.diarrhea;
+  if(/ตาแดง/.test(n)) return AOR_PROFILES.conjunctivitis;
+  return AOR_DEFAULT_PROFILE;
+}
+function buildAorMessage(d){
+  const prof=aorProfileFor(d.diagnosisId,d.diagnosis);
+  const dateText=new Intl.DateTimeFormat('th-TH',{day:'numeric',month:'short',year:'numeric'}).format(d.now);
+  const timeText=new Intl.DateTimeFormat('th-TH',{hour:'2-digit',minute:'2-digit',hour12:false}).format(d.now);
+  const fullName=[d.prefix,d.first,d.last].filter(Boolean).join(' ').trim()||'ไม่ระบุชื่อ';
+  const ageText=d.age?`อายุ ${d.age} ปี`:'ไม่ระบุอายุ';
+  const address=[
+    d.house?`บ้านเลขที่ ${d.house}`:'', d.moo?`หมู่ ${d.moo}`:'', d.villageName||'',
+    d.tambon?`ต.${d.tambon}`:'', d.amphoe?`อ.${d.amphoe}`:'', d.changwat?`จ.${d.changwat}`:''
+  ].filter(Boolean).join(' ');
+  let what;
+  if(!d.diagnosis) what='ได้รับแจ้งผู้ป่วย (ไม่ระบุโรค)';
+  else if(prof.event) what=`ได้รับแจ้งเหตุ${d.diagnosis}`;
+  else what=`ได้รับแจ้งผู้ป่วย${/^โรค/.test(d.diagnosis)?'':'โรค'}${d.diagnosis}`;
+  return [
+    `📢 แจ้ง อสม. ${d.moo?`หมู่ ${d.moo}`:''}`.trim(),
+    `วันที่ ${dateText} เวลา ${timeText} น.`,
+    `รพ.สต.บ้านอำปึล${what} ${prof.emoji}`,
+    '',
+    `ชื่อ ${fullName} ${ageText}`,
+    `ที่อยู่${address||'ไม่ระบุที่อยู่'}`,
+    '',
+    'ขอความร่วมมือ อสม. ในพื้นที่ดำเนินการดังนี้',
+    ...prof.measures.map((m,i)=>`${i+1}. ${m}`)
+  ].join('\n');
 }
 
 function openAorMorMessagePopup(){
@@ -3128,21 +3214,11 @@ function openAorMorMessagePopup(){
   const fullName=[prefix,first,last].filter(Boolean).join(' ').trim()||'ไม่ระบุชื่อ';
   const ageText=age?`อายุ ${age} ปี`:'ไม่ระบุอายุ';
   const address=[house?`บ้านเลขที่ ${house}`:'',moo?`หมู่ ${moo}`:'',villageName].filter(Boolean).join(' ');
-  const message=[
-    `📢 แจ้ง อสม. ${moo?`หมู่ ${moo}`:''}`.trim(),
-    '',
-    `วันที่ ${dateText} เวลา ${timeText} น.`,
-    '',
-    `รพ.สต.บ้านอำปึลได้รับแจ้งผู้ป่วย${diagnosis?`โรค${diagnosis}`:' (ไม่ระบุโรค)'}`,
-    '',
-    `ชื่อ ${fullName} ${ageText}`,
-    `ที่อยู่${address?address:'ไม่ระบุที่อยู่'}`,
-    '',
-    'ขอความร่วมมือ อสม. ในพื้นที่ดำเนินการดังนี้',
-    '1. สำรวจและกำจัดแหล่งเพาะพันธุ์ยุงลาย',
-    '2. เฝ้าระวังผู้มีไข้ในครัวเรือนใกล้เคียง',
-    '3. ประสานเจ้าหน้าที่เพื่อดำเนินมาตรการควบคุมโรค'
-  ].join('\n');
+  const message=buildAorMessage({
+    prefix, first, last, age, house, moo, villageName,
+    tambon:val('f_tambon'), amphoe:val('f_amphoe'), changwat:val('f_changwat'),
+    diagnosisId:val('f_diagnosisId'), diagnosis, now
+  });
   let popup=document.getElementById('aorMessagePopup');
   if(!popup){
     popup=document.createElement('div');
@@ -3199,8 +3275,8 @@ function bindModalEvents(rec){
       const parts=String(dataUrl).split(',');
       if(parts.length!==2) throw new Error('อ่านไฟล์ภาพไม่สำเร็จ');
       const result=await e0Api('ocrImage',{mimeType:file.type,imageBase64:parts[1]});
-      applyOCRToPatientForm(result||{});
-      if(ocrStatus) ocrStatus.textContent='อ่านข้อมูลเสร็จแล้ว กรุณาตรวจสอบและแก้ไขทุกช่องก่อนกดบันทึก';
+      const detailCount=applyOCRToPatientForm(result||{});
+      if(ocrStatus) ocrStatus.textContent='อ่านข้อมูลเสร็จแล้ว'+(detailCount?' และใส่รายละเอียด (อาการ/ระยะเวลา/ผล LAB) ลงช่อง "ผลสอบสวน" แล้ว':' (ไม่พบรายละเอียดอาการ/ผล LAB ในภาพ)')+' กรุณาตรวจสอบและแก้ไขทุกช่องก่อนกดบันทึก';
     }catch(err){
       if(ocrStatus) ocrStatus.textContent='อ่านภาพไม่สำเร็จ: '+(err.message||'กรุณาลองใหม่');
     }finally{
